@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "21"
@@ -72,6 +72,7 @@ jobs:
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: android-apks
@@ -103,11 +104,12 @@ jobs:
           3. ওপরের মডেল পিল থেকে **`Gemini 4 Hydrogen`** বা **`Gemini 3.5 Flash-Lite`** নির্বাচন করে চ্যাট শুরু করুন!
           EOF
           sed -i "s/__VER__/${VER}/g" release_notes.md
-          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
-            gh release upload "${GITHUB_REF_NAME}" artifacts/* --clobber
-            gh release edit "${GITHUB_REF_NAME}" --notes-file release_notes.md
+          if gh release view "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" artifacts/* -R "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${GITHUB_REF_NAME}" -R "${GITHUB_REPOSITORY}" --notes-file release_notes.md
           else
             gh release create "${GITHUB_REF_NAME}" artifacts/* \
+              -R "${GITHUB_REPOSITORY}" \
               --title "Hydrogen Pocket ${GITHUB_REF_NAME} (Android APK — Gemini 4 Hydrogen)" \
               --notes-file release_notes.md
           fi
