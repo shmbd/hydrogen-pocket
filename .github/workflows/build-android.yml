@@ -1,0 +1,113 @@
+name: Build & Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional version label (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    name: Analyze, Test & Build Android APKs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.0"
+          channel: stable
+          cache: true
+
+      - name: Resolve version string
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME:-v1.0.0}"
+          if [ "${{ github.ref_type }}" != "tag" ]; then TAG="${{ github.event.inputs.release_tag || 'v1.0.0' }}"; fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch dependencies, analyze & test
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+
+      - name: Build Android Release APKs (arm64-v8a + universal)
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          flutter build apk --release --split-per-abi --build-name="${VER}" --build-number=1
+          flutter build apk --release --build-name="${VER}" --build-number=1
+          mkdir -p release_out
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "release_out/HydrogenPocket-${VER}-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "release_out/HydrogenPocket-${VER}-universal.apk"
+          (cd release_out && sha256sum HydrogenPocket-*.apk > SHA256SUMS.txt)
+          ls -lh release_out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: release_out/*
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [test-and-build]
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apks
+          path: artifacts
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          cat > release_notes.md <<'EOF'
+          ## হাইড্রোজেন পকেট · Hydrogen Pocket v__VER__ (Android)
+
+          আপনার নিজের Google AI Studio API Key (BYOK) ব্যবহার করে Android ফোনেই **`gemini-4-hydrogen`**, **`gemini-3.5-flash-lite`**, **`gemini-3.8-flash`**, **`gemini-3.6-flash`** (ফ্রি ও পেইড টিয়ার) এবং **`gemini-4-neon`** / **`gemini-4-carbon`** (পেইড টিয়ার) চালানোর নেটিভ Android অ্যাপ।
+
+          ### প্রধান সুবিধাসমূহ
+          - **সরাসরি Gemini 4 Hydrogen সাপোর্ট:** `streamGenerateContent?alt=sse` লাইভ স্ট্রিমিং, কলাপ্সিবল **চিন্তা প্রক্রিয়া (Thinking)** ভিউয়ার, `low` / `medium` / `high` / `xhigh` থিংকিং কন্ট্রোল এবং স্বয়ংক্রিয় `minimal → low` ম্যাপিং (কোনো বাড়তি HTTP 400 বা গোপন `high` টোকেন খরচ নয়)।
+          - **ছবি, ক্যামেরা ও PDF বিশ্লেষণ:** ক্যামেরা, গ্যালারি, PDF, অডিও ও কোড ফাইল যুক্ত করে বিশ্লেষণ (`<= 15 MB` ইনলাইন এবং `15–50 MB` স্বয়ংক্রিয় Gemini Files API আপলোড) + টোকেন সাশ্রয়ে **`mediaResolution` (`Low` / `Medium` / `High`)** কন্ট্রোল।
+          - **১০০% প্রাইভেট ও নিরাপদ:** কোনো মাঝখানের সার্ভার নেই — আপনার API Key Android Keystore-এ এনক্রিপ্টেড অবস্থায় ফোনেই সংরক্ষিত থাকে।
+          - **AI Studio কন্ট্রোল ও বাংলা/ইংরেজি UI:** সিস্টেম প্রম্পট প্রিসেট, লাইভ **Fetch Models**, প্রতিটি উত্তরের নিচে টোকেন মিটার (`tok · think · cached`), ১-ট্যাপ কোড কপি, Markdown চ্যাট এক্সপোর্ট, ডার্ক/লাইট/AMOLED থিম, এবং দৈনিক কোটা পূর্ণ হলে ১-ট্যাপে `gemini-3.5-flash-lite`-এ সুইচ করার সুবিধা।
+
+          ### কোন APK ডাউনলোড করবেন?
+          - **বেশিরভাগ আধুনিক Android ফোনের জন্য (সবচেয়ে ছোট ও দ্রুত):** `HydrogenPocket-__VER__-arm64-v8a.apk`
+          - **পুরোনো ৩২-বিট Android ফোনের জন্য:** `HydrogenPocket-__VER__-universal.apk`
+
+          ### ইনস্টল ও শুরু করার নিয়ম
+          1. ফোনে `.apk` ফাইলটি ডাউনলোড করে ট্যাপ করুন (প্রথমবার *"Install unknown apps"* অনুমতি চাইলে Allow দিন)।
+          2. অ্যাপ খুলে **API Key সেট করুন** চাপুন → https://aistudio.google.com/apikey থেকে নেওয়া আপনার Key পেস্ট করে **Key যাচাই ও মডেল লোড করুন** চাপুন।
+          3. ওপরের মডেল পিল থেকে **`Gemini 4 Hydrogen`** বা **`Gemini 3.5 Flash-Lite`** নির্বাচন করে চ্যাট শুরু করুন!
+          EOF
+          sed -i "s/__VER__/${VER}/g" release_notes.md
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" artifacts/* --clobber
+            gh release edit "${GITHUB_REF_NAME}" --notes-file release_notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" artifacts/* \
+              --title "Hydrogen Pocket ${GITHUB_REF_NAME} (Android APK — Gemini 4 Hydrogen)" \
+              --notes-file release_notes.md
+          fi
